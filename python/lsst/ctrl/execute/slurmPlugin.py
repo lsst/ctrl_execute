@@ -47,30 +47,35 @@ _LOG = logging.getLogger(__name__)
 
 class SlurmPlugin(Allocator):
     @staticmethod
-    def countSlurmJobs(jobname, jobstates):
+    def countSlurmJobs(jobname, jobstates=None):
         """Check Slurm queue for Glideins of given states
 
         Parameters
         ----------
         jobname : `string`
                   Slurm jobname to be searched for via squeue.
-        jobstates : `string`
+        jobstates : `string`, optional
                   Slurm jobstates to be searched for via squeue.
+                  By default the states that squeue shows.
 
         Returns
         -------
         numberOfJobs : `int`
                        The number of Slurm jobs detected via squeue.
+
+        Raises
+        ------
+        subprocess.CalledProcessError
+            Raised if squeue fails. The number of jobs is not known then,
+            and nothing should be submitted.
         """
-        batcmd = f"squeue --noheader --states={jobstates} --name={jobname} | wc -l"
-        _LOG.debug("The squeue command is %s", batcmd)
+        command = ["squeue", "--noheader", f"--name={jobname}"]
+        if jobstates is not None:
+            command.append(f"--states={jobstates}")
+        _LOG.debug("The squeue command is %s", command)
         time.sleep(3)
-        try:
-            resultPD = subprocess.check_output(batcmd, shell=True)
-        except subprocess.CalledProcessError as e:
-            _LOG.error(e.output)
-        numberOfJobs = int(resultPD.decode("UTF-8"))
-        return numberOfJobs
+        result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True)
+        return len(result.stdout.splitlines())
 
     @staticmethod
     def countIdleSlurmJobs(jobname):
@@ -201,17 +206,10 @@ class SlurmPlugin(Allocator):
                 _LOG.info("New number of glideins %d", nodes)
 
             _LOG.info("Targeting %d glidein(s) for the computing pool/set.", nodes)
-            batcmd = "".join(["squeue --noheader --name=", jobname, " | wc -l"])
-            _LOG.debug("The squeue command is: %s", batcmd)
-            try:
-                result = subprocess.check_output(batcmd, shell=True)
-            except subprocess.CalledProcessError as e:
-                _LOG.error(e.output)
-            strResult = result.decode("UTF-8")
+            numberOfJobs = SlurmPlugin.countSlurmJobs(jobname)
+            _LOG.info("Detected this number of preexisting glidein jobs: %d", numberOfJobs)
 
-            _LOG.info("Detected this number of preexisting glidein jobs: %d", int(strResult))
-
-            numberToAdd = nodes - int(strResult)
+            numberToAdd = nodes - numberOfJobs
             _LOG.info("The number of glidein jobs to submit now is %d", numberToAdd)
 
             for glide in range(0, numberToAdd):

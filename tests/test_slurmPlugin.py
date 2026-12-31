@@ -22,14 +22,18 @@
 #
 
 import os.path
+import subprocess
 import sys
+import tempfile
 import unittest
+import unittest.mock
 
 import lsst.utils.tests
 from lsst.ctrl.execute.allocator import Allocator
 from lsst.ctrl.execute.allocatorParser import AllocatorParser
 from lsst.ctrl.execute.condorConfig import CondorConfig
 from lsst.ctrl.execute.namedClassFactory import NamedClassFactory
+from lsst.ctrl.execute.slurmPlugin import SlurmPlugin
 
 
 def setup_module(module):
@@ -104,6 +108,34 @@ class SlurmPluginTest(lsst.utils.tests.TestCase):
         self.assertEqual(nodes, 64)
         self.assertEqual(nodeset, "DRP")
         self.assertEqual(wallclock, "00:30:00")
+
+
+class CountJobsTestCase(lsst.utils.tests.TestCase):
+    """Test the number of jobs found with a replacement of squeue."""
+
+    def count(self, script, *args):
+        with tempfile.TemporaryDirectory() as root:
+            filename = os.path.join(root, "squeue")
+            with open(filename, "w") as fd:
+                fd.write(f"#!/bin/sh\n{script}\n")
+            os.chmod(filename, 0o755)
+            path = os.pathsep.join([root, os.environ["PATH"]])
+            with (
+                unittest.mock.patch.dict(os.environ, PATH=path),
+                unittest.mock.patch("lsst.ctrl.execute.slurmPlugin.time.sleep"),
+            ):
+                return SlurmPlugin.countSlurmJobs(*args)
+
+    def testCount(self):
+        self.assertEqual(self.count("echo 1; echo 2", "glide_user"), 2)
+        self.assertEqual(self.count("true", "glide_user", "PD"), 0)
+        # The number of options that squeue gets.
+        script = 'for option in "$@"; do echo "$option"; done'
+        self.assertEqual(self.count(script, "glide_user", "PD"), 3)
+
+    def testFailure(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.count("exit 1", "glide_user", "PD")
 
 
 if __name__ == "__main__":
